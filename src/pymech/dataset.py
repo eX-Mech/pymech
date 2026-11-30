@@ -75,6 +75,11 @@ def _open_nek_dataset(path, drop_variables=None):
         raise OSError(f"Failed to load {path}")
 
     elements = field.elem
+    ds = _combine_box(elements)
+    if ds is not None:
+        ds.coords.update({"time": field.time})
+        return ds.drop_vars(drop_variables) if drop_variables else ds
+
     elem_stores = [_NekDataStore(elem) for elem in elements]
     try:
         elem_dsets = [
@@ -97,6 +102,47 @@ def _open_nek_dataset(path, drop_variables=None):
         ds = ds.drop_vars(drop_variables)
 
     return ds
+
+
+def _combine_box(elements):
+    """Same result as combine_by_coords for elements on a box grid, else None."""
+    ax = _NekDataStore.axes
+    evars = [_NekDataStore(elem).get_variables() for elem in elements]
+    starts = [
+        {v: i for i, v in enumerate(sorted({ev[a][0] for ev in evars}))} for a in ax
+    ]
+    grid = np.empty([len(s) for s in starts], dtype=object)
+    if grid.size != len(evars):
+        return None
+
+    coords = [[None] * len(s) for s in starts]
+    for ev in evars:
+        key = tuple(s[ev[a][0]] for s, a in zip(starts, ax))
+        if grid[key] is not None:
+            return None
+        grid[key] = ev
+        for c, k, a in zip(coords, key, ax):
+            if c[k] is None:
+                c[k] = ev[a]
+            elif not np.array_equal(c[k], ev[a]):
+                return None
+
+    coords = {a: np.concatenate(c) for a, c in zip(ax, coords)}
+    if any((np.diff(c) < 0).any() for c in coords.values()):
+        return None
+
+    grid = grid.tolist()
+    names = [k for k in evars[0] if k not in ax]
+    try:
+        return xr.Dataset(
+            {
+                k: (ax, np.block([[[ev[k].data for ev in r] for r in p] for p in grid]))
+                for k in names
+            },
+            coords=coords,
+        )
+    except ValueError:
+        return None
 
 
 class PymechXarrayBackend(xr.backends.BackendEntrypoint):

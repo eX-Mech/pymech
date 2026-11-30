@@ -232,136 +232,38 @@ def readnek(fname, dtype="float64", skip_vars=()):
     elif emode == ">":
         data.endian = "big"
 
-    bytes_elem = h.nb_pts_elem * h.wdsz
+    nel = len(elmap)
+    if 0 in elmap:
+        logger.warning(
+            "The 'elmap' appears to be corrupted as it contains an unexpected zero value."
+            " As a workaround, Pymech will read data by iterating over the entire set of"
+            " elements instead of following the map provided by 'elmap'."
+        )
+        idxs = range(nel)
+    else:
+        idxs = [idx - 1 for idx in elmap]
 
-    def read_file_into_data(data_var, index_var):
-        """Read binary file into an array attribute of ``data.elem``"""
-        fi = infile.read(bytes_elem)
-        fi = np.frombuffer(fi, dtype=emode + h.realtype, count=h.nb_pts_elem)
-
-        # Replace elem array in-place with
-        # array read from file after reshaping as
-        elem_shape = h.orders[::-1]  # lz, ly, lx
-        data_var[index_var, ...] = fi.reshape(elem_shape)
-
-    def skip_elements(nb_elements=1):
-        infile.seek(bytes_elem * nb_elements, os.SEEK_CUR)
-
-    # read geometry
-    geometry_vars = "x", "y", "z"
-    nb_vars = h.nb_vars[0]
-    skip_condition = tuple(geometry_vars[idim] in skip_vars for idim in range(nb_vars))
-    if nb_vars:
-        if all(skip_condition):
-            skip_elements(h.nb_elems * nb_vars)
-        else:
-            if 0 in elmap:
-                logger.warning(
-                    "The 'elmap' appears to be corrupted as it contains an unexpected zero value."
-                    " As a workaround, Pymech will read data by iterating over the entire set of"
-                    " elements instead of following the map provided by 'elmap'."
-                )
-                element_idxs = range(h.nb_elems_file)
-            else:
-                element_idxs = (idx - 1 for idx in elmap)
-
-            for iel in element_idxs:
-                el = data.elem[iel]
-                for idim in range(nb_vars):
-                    if skip_condition[idim]:
-                        skip_elements()
-                    else:
-                        read_file_into_data(el.pos, idim)
-
-    # read velocity
-    velocity_vars1 = "ux", "uy", "uz"
-    velocity_vars2 = "vx", "vy", "vz"
-    nb_vars = h.nb_vars[1]
-    skip_condition1 = tuple(
-        velocity_vars1[idim] in skip_vars for idim in range(nb_vars)
+    groups = (
+        ("pos", [(v,) for v in "xyz"]),
+        ("vel", [("u" + v, "v" + v) for v in "xyz"]),
+        ("pres", [("p", "pressure")]),
+        ("temp", [("t", "temperature")]),
+        ("scal", [(f"s{i:02d}",) for i in range(1, h.nb_vars[4] + 1)]),
     )
-    skip_condition2 = tuple(
-        velocity_vars2[idim] in skip_vars for idim in range(nb_vars)
-    )
-
-    if nb_vars:
-        if all(skip_condition1) or all(skip_condition2):
-            skip_elements(h.nb_elems * nb_vars)
+    for (attr, names), nb_vars in zip(groups, h.nb_vars):
+        keep = [i for i in range(nb_vars) if not any(n in skip_vars for n in names[i])]
+        nb_values = nb_vars * h.nb_pts_elem
+        if not keep:
+            infile.seek(h.nb_elems * nb_values * h.wdsz, os.SEEK_CUR)
+            continue
+        block = infile.read(nel * nb_values * h.wdsz)
+        block = np.frombuffer(block, dtype=emode + h.realtype)
+        if attr == "scal":  # scalars are stored variable by variable
+            block = block.reshape(nb_vars, nel, *h.orders[::-1]).swapaxes(0, 1)
         else:
-            if 0 in elmap:
-                element_idxs = range(h.nb_elems_file)
-            else:
-                element_idxs = (idx - 1 for idx in elmap)
-
-            for iel in element_idxs:
-                el = data.elem[iel]
-                for idim in range(nb_vars):
-                    if skip_condition1[idim] or skip_condition2[idim]:
-                        skip_elements()
-                    else:
-                        read_file_into_data(el.vel, idim)
-
-    #
-    # read pressure
-    nb_vars = h.nb_vars[2]
-    skip_condition = any({"p", "pressure"}.intersection(skip_vars))
-    if nb_vars:
-        if skip_condition:
-            skip_elements(h.nb_elems * nb_vars)
-        else:
-            if 0 in elmap:
-                element_idxs = range(h.nb_elems_file)
-            else:
-                element_idxs = (idx - 1 for idx in elmap)
-
-            for iel in element_idxs:
-                el = data.elem[iel]
-                for ivar in range(nb_vars):
-                    read_file_into_data(el.pres, ivar)
-
-    #
-    # read temperature
-    nb_vars = h.nb_vars[3]
-    skip_condition = any({"t", "temperature"}.intersection(skip_vars))
-    if nb_vars:
-        if skip_condition:
-            skip_elements(h.nb_elems * nb_vars)
-        else:
-            if 0 in elmap:
-                element_idxs = range(h.nb_elems_file)
-            else:
-                element_idxs = (idx - 1 for idx in elmap)
-
-            for iel in element_idxs:
-                el = data.elem[iel]
-                for ivar in range(nb_vars):
-                    read_file_into_data(el.temp, ivar)
-
-    #
-    # read scalar fields
-    #
-    nb_vars = h.nb_vars[4]
-    scalar_vars = tuple(f"s{i:02d}" for i in range(1, nb_vars + 1))
-    skip_condition = tuple(scalar_vars[ivar] in skip_vars for ivar in range(nb_vars))
-    if nb_vars:
-        if all(skip_condition):
-            skip_elements(h.nb_elems * nb_vars)
-        else:
-            # NOTE: This is not a bug!
-            # Unlike other variables, scalars are in the outer loop and elements
-            # are in the inner loop
-            for ivar in range(nb_vars):
-                if skip_condition[ivar]:
-                    skip_elements(h.nb_elems)
-                else:
-                    if 0 in elmap:
-                        element_idxs = range(h.nb_elems_file)
-                    else:
-                        element_idxs = (idx - 1 for idx in elmap)
-
-                    for iel in element_idxs:
-                        el = data.elem[iel]
-                        read_file_into_data(el.scal, ivar)
+            block = block.reshape(nel, nb_vars, *h.orders[::-1])
+        for i, iel in enumerate(idxs):
+            getattr(data.elem[iel], attr)[keep] = block[i, keep]
 
     #
     #

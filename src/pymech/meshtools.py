@@ -604,9 +604,9 @@ def extrude_mid(mesh, z, bc1, bc2, fun, funpar=0.0, internal_bcs=True):
                     logger.warn(
                         f"Curvature s on element {i + 1}. Not consistent with extrusion, changing to C"
                     )
-                    mesh.elem[i].ccurv[icurv] == "C"
-                    mesh.elem[i].ccurv[icurv][0] = mesh.elem[i].ccurv[icurv][4]
-                    mesh.elem[i].ccurv[icurv][1:4] = 0.0
+                    mesh.elem[i].ccurv[icurv] = "C"
+                    mesh.elem[i].curv[icurv][0] = mesh.elem[i].curv[icurv][4]
+                    mesh.elem[i].curv[icurv][1:4] = 0.0
                 elif (
                     (mesh.elem[i].ccurv[icurv] != "")
                     and (mesh.elem[i].ccurv[icurv] != "m")

@@ -74,26 +74,14 @@ def _open_nek_dataset(path, drop_variables=None):
     if isinstance(field, int):
         raise OSError(f"Failed to load {path}")
 
-    elements = field.elem
-    ds = _combine_box(elements)
+    evars = [_NekDataStore(elem).get_variables() for elem in field.elem]
+    ds = _combine_box(evars)
     if ds is None:
-        elem_stores = [_NekDataStore(elem) for elem in elements]
-        try:
-            elem_dsets = [
-                xr.Dataset.load_store(store).set_coords(store.axes)
-                for store in elem_stores
-            ]
-        except ValueError as err:
-            raise NotImplementedError(
-                "Opening dataset failed because you probably tried to open a field file "
-                "with an unsupported mesh. "
-                "The `pymech.open_dataset` function currently works only with cartesian "
-                "box meshes. For more details on this, see "
-                "https://github.com/eX-Mech/pymech/issues/31"
-            ) from err
-
-        # See: https://github.com/MITgcm/xmitgcm/pull/200
-        ds = xr.combine_by_coords(elem_dsets, combine_attrs="drop")
+        dims = ("elem",) + _NekDataStore.axes
+        names = [k for k in evars[0] if k not in dims]
+        ds = xr.Dataset(
+            {k: (dims, np.stack([ev[k].data for ev in evars])) for k in names}
+        )
     ds.coords.update({"time": field.time})
 
     if drop_variables:
@@ -102,10 +90,9 @@ def _open_nek_dataset(path, drop_variables=None):
     return ds
 
 
-def _combine_box(elements):
-    """Same result as combine_by_coords for elements on a box grid, else None."""
+def _combine_box(evars):
+    """Elements that tile a box as one (z, y, x) grid, else None."""
     ax = _NekDataStore.axes
-    evars = [_NekDataStore(elem).get_variables() for elem in elements]
     starts = [
         {v: i for i, v in enumerate(sorted({ev[a][0] for ev in evars}))} for a in ax
     ]
@@ -184,18 +171,6 @@ class _NekDataStore(xr.backends.common.AbstractDataStore):
         mesh_1d = np.reshape(mesh, np.size(mesh))
         dim = mesh_1d[indices]
         return dim
-
-    def get_dimensions(self):
-        return self.axes
-
-    def get_attrs(self):
-        elem = self.elem
-        attrs = {
-            "boundary_conditions": elem.bcs,
-            "curvature": elem.curv,
-            "curvature_type": elem.ccurv,
-        }
-        return Frozen(attrs)
 
     def get_variables(self):
         """Generate an xarray dataset from a single element."""

@@ -31,12 +31,14 @@ def test_channel_dataset(test_data_dir):
 
 def test_phill_dataset(test_data_dir):
     import pymech.dataset as pd
+    from pymech.neksuite import readnek
 
     fname = f"{test_data_dir}/nek/phill0.f00010"
-    with pytest.raises(
-        NotImplementedError, match="currently works only with cartesian box meshes"
-    ):
-        pd.open_dataset(fname)
+    ds = pd.open_dataset(fname)
+    field = readnek(fname)
+    assert ds.sizes["elem"] == field.nel
+    npt.assert_array_equal(ds.xmesh[-1], field.elem[-1].pos[0])
+    npt.assert_array_equal(ds.ux[-1], field.elem[-1].vel[0])
 
 
 @pytest.mark.parametrize("file_name", ["channel3D_0.f00001", "stsabl0.f00001"])

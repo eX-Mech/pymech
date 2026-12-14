@@ -3,7 +3,7 @@
 import copy
 import itertools
 import sys
-from functools import partial, reduce
+from functools import cache, partial, reduce
 from itertools import product
 from textwrap import dedent, indent
 
@@ -25,6 +25,11 @@ You could use:
 
 """
 repeat = partial(itertools.repeat, None)
+
+
+@cache
+def _bcs_dtype(dtype):
+    return np.dtype("U3, i4, i4" + f", {dtype}" * 5)
 
 
 # ==============================================================================
@@ -134,7 +139,7 @@ class Elem:
         self.scal = np.zeros((var[4], lr1[2], lr1[1], lr1[0]), dtype=dtype)
         #                    list of 8 parameters, one per face
         #                    one column for velocity, one for temperature, and one for each scalar
-        self.bcs = np.zeros((nbc, 6), dtype="U3, i4, i4" + f", {dtype}" * 5)
+        self.bcs = np.zeros((nbc, 6), dtype=_bcs_dtype(dtype))
 
     def __repr__(self):
         message = f"<elem centered at {self.centroid}>"

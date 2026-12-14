@@ -75,28 +75,72 @@ def _open_nek_dataset(path, drop_variables=None):
         raise OSError(f"Failed to load {path}")
 
     elements = field.elem
-    elem_stores = [_NekDataStore(elem) for elem in elements]
-    try:
-        elem_dsets = [
-            xr.Dataset.load_store(store).set_coords(store.axes) for store in elem_stores
-        ]
-    except ValueError as err:
-        raise NotImplementedError(
-            "Opening dataset failed because you probably tried to open a field file "
-            "with an unsupported mesh. "
-            "The `pymech.open_dataset` function currently works only with cartesian "
-            "box meshes. For more details on this, see "
-            "https://github.com/eX-Mech/pymech/issues/31"
-        ) from err
+    ds = _combine_box(elements)
+    if ds is None:
+        elem_stores = [_NekDataStore(elem) for elem in elements]
+        try:
+            elem_dsets = [
+                xr.Dataset.load_store(store).set_coords(store.axes)
+                for store in elem_stores
+            ]
+        except ValueError as err:
+            raise NotImplementedError(
+                "Opening dataset failed because you probably tried to open a field file "
+                "with an unsupported mesh. "
+                "The `pymech.open_dataset` function currently works only with cartesian "
+                "box meshes. For more details on this, see "
+                "https://github.com/eX-Mech/pymech/issues/31"
+            ) from err
 
-    # See: https://github.com/MITgcm/xmitgcm/pull/200
-    ds = xr.combine_by_coords(elem_dsets, combine_attrs="drop")
+        # See: https://github.com/MITgcm/xmitgcm/pull/200
+        ds = xr.combine_by_coords(elem_dsets, combine_attrs="drop")
     ds.coords.update({"time": field.time})
 
     if drop_variables:
         ds = ds.drop_vars(drop_variables)
 
     return ds
+
+
+def _combine_box(elements):
+    """Same result as combine_by_coords for elements on a box grid, else None."""
+    ax = _NekDataStore.axes
+    evars = [_NekDataStore(elem).get_variables() for elem in elements]
+    starts = [
+        {v: i for i, v in enumerate(sorted({ev[a][0] for ev in evars}))} for a in ax
+    ]
+    grid = np.empty([len(s) for s in starts], dtype=object)
+    if grid.size != len(evars):
+        return None
+
+    coords = [[None] * len(s) for s in starts]
+    for ev in evars:
+        key = tuple(s[ev[a][0]] for s, a in zip(starts, ax))
+        if grid[key] is not None:
+            return None
+        grid[key] = ev
+        for c, k, a in zip(coords, key, ax):
+            if c[k] is None:
+                c[k] = ev[a]
+            elif not np.array_equal(c[k], ev[a]):
+                return None
+
+    coords = {a: np.concatenate(c) for a, c in zip(ax, coords)}
+    if any((np.diff(c) < 0).any() for c in coords.values()):
+        return None
+
+    grid = grid.tolist()
+    names = [k for k in evars[0] if k not in ax]
+    try:
+        return xr.Dataset(
+            {
+                k: (ax, np.block([[[ev[k].data for ev in r] for r in p] for p in grid]))
+                for k in names
+            },
+            coords=coords,
+        )
+    except ValueError:
+        return None
 
 
 class PymechXarrayBackend(xr.backends.BackendEntrypoint):

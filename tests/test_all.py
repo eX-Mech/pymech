@@ -565,7 +565,7 @@ def test_cylinder(test_data_dir):
     # with default (periodic) boundary conditions
     mesh3D = mt.extrude(mesh, z)
     assert mesh3D.nbc == 2
-    mesh3D.elem[0].bcs[1, 4][0] == "P"
+    assert mesh3D.elem[0].bcs[1, 4][0] == "P"
     # with custom boundary conditions
     mesh3D = mt.extrude(mesh, z, bc1=["W", "t"], bc2=["W", "t"])
     assert mesh3D.elem[0].bcs[1, 4][0] == "t"

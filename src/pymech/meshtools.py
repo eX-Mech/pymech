@@ -599,15 +599,7 @@ def extrude_mid(mesh, z, bc1, bc2, fun, funpar=0.0, internal_bcs=True):
             mesh3d.elem[iel + 5].pos[2, 1, :, :] = z2[k + 3]
 
             for icurv in range(4):
-                # Curvature type 's' acts on faces, not edges. Does not make sense for extruded mesh. Changing to 'C'.
-                if mesh.elem[i].ccurv[icurv] == "s":
-                    logger.warn(
-                        f"Curvature s on element {i + 1}. Not consistent with extrusion, changing to C"
-                    )
-                    mesh.elem[i].ccurv[icurv] == "C"
-                    mesh.elem[i].ccurv[icurv][0] = mesh.elem[i].ccurv[icurv][4]
-                    mesh.elem[i].ccurv[icurv][1:4] = 0.0
-                elif (
+                if (
                     (mesh.elem[i].ccurv[icurv] != "")
                     and (mesh.elem[i].ccurv[icurv] != "m")
                     and (mesh.elem[i].ccurv[icurv] != "C")

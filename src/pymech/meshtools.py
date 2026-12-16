@@ -1102,14 +1102,11 @@ def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
     for el in mesh.elem:
         xmin = min(xmin, np.min(el.pos[0, ...]))
         xmax = max(xmax, np.max(el.pos[0, ...]))
-    if xmin * xmax <= 0:
-        raise ValueError(f"The mesh crosses the y axis. It must lie either on the x > 0 or x < 0 half-planes in order to be wept around the y axis.\nx range: [{xmin}, {xmax}]")
+    if xmin <= 0:
+        raise ValueError(f"The mesh must lie in the x > 0 half-plane in order to be wept around the y axis.\nx range: [{xmin}, {xmax}]")
 
-    half_plane = np.sign(xmax)
-    # if the mesh is in the right half-plane, extrude along -theta to keep the element orientationcorrect;
-    # then use -theta in the mapping formula to correct for the sign flip
-    if half_plane > 0:
-        theta = -np.array(theta)
+    # order theta in decreasing order to produce a positive Jacobian in the mapped mesh; the mapping changes the sign of the Jacobian
+    theta = np.sort(theta)[::-1]
 
     # Approximate 'C' curvature with 'm' instead
     mod_edges = []
@@ -1153,9 +1150,6 @@ def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
         r = el.pos[0, ...].copy()
         z = el.pos[1, ...].copy()
         theta_el = el.pos[2, ...].copy()
-        if half_plane > 0:
-            # cancel the previous sign change aimed at keeping the Jacobian positive
-            theta_el *= -1
         el.pos[0, ...] = r * np.cos(theta_el)
         el.pos[1, ...] = r * np.sin(theta_el)
         el.pos[2, ...] = z
@@ -1163,8 +1157,6 @@ def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
         cr = el.curv[:, 0].copy()
         cz = el.curv[:, 1].copy()
         ctheta = el.curv[:, 2].copy()
-        if half_plane > 0:
-            ctheta *= -1
         el.curv[:, 0] = cr * np.cos(ctheta)
         el.curv[:, 1] = cr * np.sin(ctheta)
         el.curv[:, 2] = cz

@@ -662,6 +662,17 @@ def test_map2D(test_data_dir):
     assert box.elem[25].ccurv == ["", "", "", "", "", "", "", "", "", "", "", ""]
 
 
+def test_sweep():
+    import pymech.meshtools as mt
+
+    with pytest.raises(ValueError):
+        mesh = mt.gen_box(5, 5, 0, 1, 0, 1)
+        mesh3d = mt.sweep(mesh, np.linspace(-10, 10, 3), bc1='P', bc2='P', internal_bcs=False)
+
+    mesh = mt.gen_box(5, 5, 0.5, 1, 0, 1)
+    mesh3d = mt.sweep(mesh, np.linspace(-10, 10, 3), bc1='P', bc2='P', internal_bcs=False)
+
+
 # ------------------------------------------------------------------------------
 # test simson scripts
 #

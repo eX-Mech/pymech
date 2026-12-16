@@ -1126,6 +1126,26 @@ def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
     # extrude
     mesh3d = extrude(mesh, theta, bc1=bc1, bc2=bc2, internal_bcs=internal_bcs)
 
+    # connect ends if the sweep is a full circle to avoid leaving spurious BCs in the middle of the domain
+    if abs(abs(theta[-1] - theta[0]) - 2 * pi) < 1e-5:
+        nel1 = mesh.nel
+        ntheta = len(theta) - 1
+        for ibc in range(mesh3d.nbc):
+            for iel in range(nel1):
+                iel1 = iel + (ntheta - 1) * nel1
+                # bottom face
+                mesh3d.elem[iel].bcs[ibc, 4][0] = 'E'
+                mesh3d.elem[iel].bcs[ibc, 4][1] = iel + 1
+                mesh3d.elem[iel].bcs[ibc, 4][2] = 5
+                mesh3d.elem[iel].bcs[ibc, 4][3] = iel1 + 1
+                mesh3d.elem[iel].bcs[ibc, 4][4] = 6
+                # top face
+                mesh3d.elem[iel1].bcs[ibc, 5][0] = 'E'
+                mesh3d.elem[iel1].bcs[ibc, 5][1] = iel1 + 1
+                mesh3d.elem[iel1].bcs[ibc, 5][2] = 6
+                mesh3d.elem[iel1].bcs[ibc, 5][3] = iel + 1
+                mesh3d.elem[iel1].bcs[ibc, 5][4] = 5
+
     # rotate around x: z <- y, y <- -z,
     # and map from cylindrical coordinates: (x, y) <- (x cos(y), x sin(y)),
     # combined in one operation
@@ -1162,7 +1182,7 @@ def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
         nbc = el.bcs.shape[0]
         for iface in range(6):
             for ibc in range(nbc):
-                if el.bcs[ibc, iface][0] == 'E':
+                if el.bcs[ibc, iface][0] in ['E', 'P']:
                     el.bcs[ibc, iface][2] = iface + 1
                     iel1 = int(el.bcs[ibc, iface][3]) - 1
                     ifc1 = int(el.bcs[ibc, iface][4]) - 1

@@ -669,11 +669,11 @@ def test_sweep():
 
     with pytest.raises(ValueError):
         mesh = mt.gen_box(5, 5, 0, 1, 0, 1)
-        mesh3d = mt.sweep(mesh, np.linspace(-10, 10, 3), bc1='SYM', bc2='SYM', internal_bcs=False)
+        mesh3d = mt.sweep(mesh, np.linspace(-10, 10, 3), bc1=['SYM'], bc2=['SYM'], internal_bcs=False)
 
     mesh = mt.gen_box(5, 5, 0.5, 1, 0, 1)
     theta = np.radians(np.linspace(-10, 10, 4))
-    mesh3d = mt.sweep(mesh, theta, bc1='SYM', bc2='SYM', internal_bcs=False)
+    mesh3d = mt.sweep(mesh, theta, bc1=['SYM'], bc2=['SYM'], internal_bcs=False)
 
     # test a torus
     mesh = mt.gen_circle(0.25, 0.7, 3, 3, internal_bcs=True)

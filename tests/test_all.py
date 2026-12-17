@@ -662,6 +662,29 @@ def test_map2D(test_data_dir):
     assert box.elem[25].ccurv == ["", "", "", "", "", "", "", "", "", "", "", ""]
 
 
+def test_sweep():
+    import pymech.meshtools as mt
+    import numpy as np
+    from math import pi
+
+    with pytest.raises(ValueError):
+        mesh = mt.gen_box(5, 5, 0, 1, 0, 1)
+        mesh3d = mt.sweep(mesh, np.linspace(-10, 10, 3), bc1=['SYM'], bc2=['SYM'], internal_bcs=False)
+
+    mesh = mt.gen_box(5, 5, 0.5, 1, 0, 1)
+    theta = np.radians(np.linspace(-10, 10, 4))
+    mesh3d = mt.sweep(mesh, theta, bc1=['SYM'], bc2=['SYM'], internal_bcs=False)
+
+    # test a torus
+    mesh = mt.gen_circle(0.25, 0.7, 3, 3, internal_bcs=True)
+    # move the circle to the right by 1 m
+    for el in mesh.elem:
+        el.pos[0, ...] += 1
+    theta = np.linspace(0, 2 * pi, 16)
+    mesh3d = mt.sweep(mesh, theta, internal_bcs=True)
+    assert mesh3d.check_connectivity()
+
+
 # ------------------------------------------------------------------------------
 # test simson scripts
 #

@@ -1057,6 +1057,204 @@ def edge_circle(el, iedge, midpoint):
 # =================================================================================
 
 
+def sweep(mesh: HexaData, theta, bc1=None, bc2=None, internal_bcs=True):
+    """
+    Sweeps a 2D mesh into an axisymmetric 3D mesh.
+    The sweep is performed along the y axis, and the resulting mesh is rotated by 90 degrees around the x axis,
+    so that the original y axis becomes the z axis.
+    The resulting mesh is thus symmetric around the z axis.
+
+    Due to limitations in circular edges in Nek (they must lie in the XY plane!), all 'C' edges are converted to 'm',
+    and 'C' is used for the new swept edges only.
+
+    A limitation of Nek's reader is that it only reads curved edges 0 to 7 (1 to 8 in Fortran indexing).
+    This means that the corners of the elements need to be reindexed to make sure all the curved edges are in this range.
+    This can fail if two adjacent curves in the original mesh are curved. In this case, this function returns a warning.
+
+    Parameters
+    ----------
+    mesh : :class:`pymech.core.HexaData`
+           2D mesh structure to extrude
+    theta :
+           list of angles at which to sweep the mesh, in radians, in increasing order
+
+    bc1: str list
+           A list of boundary conditions to use at the first end, one string per field. Defaults to periodic.
+    bc2: str list
+           A list of boundary conditions to use at the other end, one string per field. Defaults to periodic.
+    internal_bcs : bool
+           if True, build mesh connectivity using internal 'E' boundary conditions
+           (note that those are not used by Nek5000 and will not be written to binary .re2 files).
+    """
+
+
+    # Algorithm:
+    # 1. replace 'C' curved edges with 'm' approximations
+    # 2. extrude with theta as z locations
+    # 3. rotate by 90 degrees around x. Now y represents theta and x represents r.
+    # 4. map to physical coordinates: (x, y) <- (x cos(y), x sin(y))
+    # 5. find positive permutations of the vertices that allows all curves to be stored, if possible.
+
+    # check input: all points must lie either in x > 0 or x < 0 half-plane. Crossing the y axis is an error.
+    # The angles have to be treated slightly differently depending on which half-plane the input lies in in order to keep the elements oriented positively.
+    xmin = np.inf
+    xmax = -np.inf
+    for el in mesh.elem:
+        xmin = min(xmin, np.min(el.pos[0, ...]))
+        xmax = max(xmax, np.max(el.pos[0, ...]))
+    if xmin <= 0:
+        raise ValueError(f"The mesh must lie in the x > 0 half-plane in order to be wept around the y axis.\nx range: [{xmin}, {xmax}]")
+
+    # order theta in decreasing order to produce a positive Jacobian in the mapped mesh; the mapping changes the sign of the Jacobian
+    theta = np.sort(theta)[::-1]
+
+    # Approximate 'C' curvature with 'm' instead
+    mod_edges = []
+    for iel, el in enumerate(mesh.elem):
+        for iedge in range(12):
+            if el.ccurv[iedge] == 'C':
+                mod_edges.append((iel, iedge))
+                el.curv[iedge, :3] = edge_mid(el, iedge)
+                el.ccurv[iedge] = 'm'
+    if len(mod_edges) > 0:
+        edges_str = ", ".join(f"({iel}, {iedge})" for iel, iedge in mod_edges)
+        logger.warn(f"Some edges use 'C' type curvature which will not be supported in the 3D mesh. They have been approximated by 'm' midpoint curvature types instead.\nedges:\n{edges_str}")
+
+    # extrude
+    mesh3d = extrude(mesh, theta, bc1=bc1, bc2=bc2, internal_bcs=internal_bcs)
+
+    # connect ends if the sweep is a full circle to avoid leaving spurious BCs in the middle of the domain
+    if abs(abs(theta[-1] - theta[0]) - 2 * pi) < 1e-5:
+        nel1 = mesh.nel
+        ntheta = len(theta) - 1
+        for ibc in range(mesh3d.nbc):
+            for iel in range(nel1):
+                iel1 = iel + (ntheta - 1) * nel1
+                # bottom face
+                mesh3d.elem[iel].bcs[ibc, 4][0] = 'E'
+                mesh3d.elem[iel].bcs[ibc, 4][1] = iel + 1
+                mesh3d.elem[iel].bcs[ibc, 4][2] = 5
+                mesh3d.elem[iel].bcs[ibc, 4][3] = iel1 + 1
+                mesh3d.elem[iel].bcs[ibc, 4][4] = 6
+                # top face
+                mesh3d.elem[iel1].bcs[ibc, 5][0] = 'E'
+                mesh3d.elem[iel1].bcs[ibc, 5][1] = iel1 + 1
+                mesh3d.elem[iel1].bcs[ibc, 5][2] = 6
+                mesh3d.elem[iel1].bcs[ibc, 5][3] = iel + 1
+                mesh3d.elem[iel1].bcs[ibc, 5][4] = 5
+
+    # rotate around x: z <- y, y <- -z,
+    # and map from cylindrical coordinates: (x, y) <- (x cos(y), x sin(y)),
+    # combined in one operation
+    for el in mesh3d.elem:
+        r = el.pos[0, ...].copy()
+        z = el.pos[1, ...].copy()
+        theta_el = el.pos[2, ...].copy()
+        el.pos[0, ...] = r * np.cos(theta_el)
+        el.pos[1, ...] = r * np.sin(theta_el)
+        el.pos[2, ...] = z
+        # do the same for curvature points (which should all be 'm' type)
+        cr = el.curv[:, 0].copy()
+        cz = el.curv[:, 1].copy()
+        ctheta = el.curv[:, 2].copy()
+        el.curv[:, 0] = cr * np.cos(ctheta)
+        el.curv[:, 1] = cr * np.sin(ctheta)
+        el.curv[:, 2] = cz
+        # add the swept curved arcs: they are edges 8-11, which will be reordered later (only 0-7 supported by Nek5000's reader)
+        # the sign will be fixed later, it depends on vertex oredering
+        el.curv[8:, 0] = np.abs(r[0, ...].reshape(4))
+        el.ccurv[8:] = ['C', 'C', 'C', 'C']
+        mesh3d.ncurv += 4
+
+    ##########################################################
+    # Reordering of vertices to restrict curved edges to 0-7 #
+    ##########################################################
+
+    def fix_internal_bcs(el):
+        nbc = el.bcs.shape[0]
+        for iface in range(6):
+            for ibc in range(nbc):
+                if el.bcs[ibc, iface][0] in ['E', 'P']:
+                    el.bcs[ibc, iface][2] = iface + 1
+                    iel1 = int(el.bcs[ibc, iface][3]) - 1
+                    ifc1 = int(el.bcs[ibc, iface][4]) - 1
+                    mesh3d.elem[iel1].bcs[ibc, ifc1][4] = iface + 1
+
+    def reorder_jki(el):
+        edge_order = np.array([8, 4, 9, 0, 11, 6, 10, 2, 3, 7, 5, 1])
+        face_order = np.array([3, 5, 1, 4, 0, 2])
+        el.pos = el.pos.transpose((0, 2, 3, 1))
+        # changes the type to a numpy array for compactness, but it works
+        el.ccurv = np.array(el.ccurv)[edge_order]
+        el.curv = el.curv[edge_order]
+        el.bcs = el.bcs[:, face_order]
+        fix_internal_bcs(el)
+
+    def reorder_kij(el):
+        edge_order = np.array([3, 11, 7, 8, 1, 10, 5, 9, 0, 2, 6, 4])
+        face_order = np.array([4, 2, 5, 0, 3, 1])
+        el.pos = el.pos.transpose((0, 3, 1, 2))
+        # changes the type to a numpy array for compactness, but it works
+        el.ccurv = np.array(el.ccurv)[edge_order]
+        el.curv = el.curv[edge_order]
+        el.bcs = el.bcs[:, face_order]
+        fix_internal_bcs(el)
+
+    def fix_curvature_sign(el):
+        # vertices and edges in Nek's ordering
+        vertices = [
+            (0, 0, 0),
+            (0, 0, 1),
+            (0, 1, 1),
+            (0, 1, 0),
+            (1, 0, 0),
+            (1, 0, 1),
+            (1, 1, 1),
+            (1, 1, 0),
+        ]
+        edges = [
+            (0, 1),
+            (1, 2),
+            (2, 3),
+            (3, 0),
+            (4, 5),
+            (5, 6),
+            (6, 7),
+            (7, 4),
+            (0, 4),
+            (1, 5),
+            (2, 6),
+            (3, 7),
+        ]
+        ez = np.array([0, 0, 1])
+        for iedge in range(12):
+            if el.ccurv[iedge] == 'C':
+                iv0, iv1 = edges[iedge]
+                k0, j0, i0 = vertices[iv0]
+                k1, j1, i1 = vertices[iv1]
+                v0 = el.pos[:, k0, j0, i0]
+                v1 = el.pos[:, k1, j1, i1]
+                orig = np.zeros(3)
+                if np.dot(np.cross(v1 - orig, v0 - orig), ez) > 0:
+                    el.curv[iedge, 0] *= -1
+
+    for iel, el in enumerate(mesh3d.elem):
+        if el.ccurv[0] == '' and el.ccurv[2] == '':
+            reorder_kij(el)
+        elif el.ccurv[1] == '' and el.ccurv[3] == '':
+            reorder_jki(el)
+        else:
+            logger.warning(f"too many curved edges in element {iel}: the swept curved edges are left in positions 8-11 and will be ignored by Nek5000's reader")
+        fix_curvature_sign(el)
+
+    return mesh3d
+
+
+
+
+# =================================================================================
+
+
 def delete_internal_bcs(mesh):
     """Deletes the internal boundary conditions 'E' in a Nek5000 mesh.
     Those are present in .rea files but do not need to be valid, and are completely absent from .re2 files.
